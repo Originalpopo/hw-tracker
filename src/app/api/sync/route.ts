@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { fetchGoogleSheetData, extractTeacherTasksForStudent, getSheetKey, teacherColumnIdPrefix } from '@/lib/googleSheets';
-import { replaceTeacherColumnsForStudent, saveSheetSubjects, getChildTasks, updateChildTask, addChildTask, getTeacherColumns, getGlobalSettings } from '@/lib/db';
+import { replaceTeacherColumnsForStudent, saveSheetSubjects, getAllChildTasks, hideDuplicateTasks, updateChildTask, createChildTaskOnce, getTeacherColumns, getGlobalSettings } from '@/lib/db';
+import { matchColumns, sheetOfColumnId } from '@/lib/matchColumns';
 import type { TeacherColumn } from '@/lib/db';
 
 export async function POST(request: Request) {
@@ -21,6 +22,15 @@ export async function POST(request: Request) {
     if (!studentName || !sheetUrls || !Array.isArray(sheetUrls) || sheetUrls.length === 0) {
       return NextResponse.json({ error: 'studentName and sheetUrls array are required' }, { status: 400 });
     }
+
+    // ใส่ลิงก์แท็บเดียวกันไว้ซ้ำ -> ดึงแค่ครั้งเดียว (ไม่งั้นงานในแท็บนั้นจะซ้ำ)
+    const seenSheets = new Set<string>();
+    sheetUrls = sheetUrls.filter((url: string) => {
+      const key = `${url.match(/\/d\/([a-zA-Z0-9-_]+)/)?.[1] || url}|${getSheetKey(url)}`;
+      if (seenSheets.has(key)) return false;
+      seenSheets.add(key);
+      return true;
+    });
 
     let allTeacherCols: any[] = [];
 
@@ -100,25 +110,12 @@ export async function POST(request: Request) {
 
     // Fetch existing columns to preserve first_seen_at
     const existingColumns = await existingColumnsPromise;
-    const existingColMap = new Map(existingColumns.map(c => [c.id, c]));
-    const usedExistingColIds = new Set<string>();
     const currentSyncTime = Date.now();
 
-    // Preserve first_seen_at or set to current sync time.
-    // Primary match: same id (column position unchanged since last sync).
-    // Fallback match: same subject + task name - handles the teacher inserting/removing
-    // a task column elsewhere in the same sheet, which shifts every later column's
-    // position (and therefore its id) without actually changing that task's identity.
-    // Without this fallback, shifted tasks would be wrongly flagged as "new" every sync.
+    // เก็บวันที่เห็นงานครั้งแรกไว้ตามชื่องาน (ครูแทรก/ย้ายคอลัมน์แล้ว งานเดิมต้องไม่กลายเป็น "งานใหม่")
+    const seenBefore = matchColumns(allTeacherCols, existingColumns.map(c => ({ colId: c.id, subject: c.subject, name: c.column_name, col: c })));
     for (const col of allTeacherCols) {
-      let existingCol = existingColMap.get(col.id);
-      if (!existingCol) {
-        existingCol = existingColumns.find(c =>
-          !usedExistingColIds.has(c.id) && c.subject === col.subject && c.column_name === col.column_name
-        );
-      }
-      if (existingCol) usedExistingColIds.add(existingCol.id);
-      col.first_seen_at = existingCol?.first_seen_at || currentSyncTime;
+      col.first_seen_at = seenBefore.get(col.id)?.col.first_seen_at || currentSyncTime;
     }
 
     // งานเดิมของชีทที่ดึงไม่สำเร็จรอบนี้ - เก็บไว้ตามเดิม (ไม่นับซ้ำกับงานที่เพิ่งดึงได้)
@@ -140,23 +137,18 @@ export async function POST(request: Request) {
 
     // Auto-Sync and Auto-Create ChildTasks based on synced columns
     try {
-      const childTasks = await getChildTasks(studentName);
+      const allTasks = await getAllChildTasks(studentName);
+      // ชิ้นที่แสดงอยู่มาก่อน ชิ้นซ้ำที่ซ่อนไว้/ปลดออกจากช่องแล้วต่อท้าย -> ชิ้นที่เด็กใช้จริงได้คู่ก่อนเสมอ
+      const shown = new Set(hideDuplicateTasks(allTasks).filter(t => t.teacher_column_id));
+      const childTasks = [...allTasks.filter(t => shown.has(t)), ...allTasks.filter(t => !shown.has(t))];
+      const taskByCol = matchColumns(allTeacherCols, childTasks.map(t => ({ colId: t.teacher_column_id, subject: t.subject, name: t.task_name, task: t })));
       const matchedTaskIds = new Set<string>();
+      const usedTaskIds = new Set(childTasks.map(t => t.id!));
       // ตัดสินใจจับคู่ทีละงาน (ในหน่วยความจำ) แต่ส่งคำสั่งเขียนทั้งหมดพร้อมกันตอนท้าย
       const writes: Promise<unknown>[] = [];
 
       for (const col of allTeacherCols) {
-        // Find if a ChildTask already exists for this teacher column
-        let linkedTask = childTasks.find(t => t.teacher_column_id === col.id);
-        
-        // Fallback match: if col ID changed but subject + name matches an existing official task
-        if (!linkedTask) {
-          linkedTask = childTasks.find(t => 
-            !matchedTaskIds.has(t.id!) && 
-            t.subject === col.subject && 
-            t.task_name === col.column_name
-          );
-        }
+        const linkedTask = taskByCol.get(col.id)?.task;
 
         if (linkedTask && linkedTask.id) {
           matchedTaskIds.add(linkedTask.id);
@@ -199,7 +191,12 @@ export async function POST(request: Request) {
           }
         } else {
           // Task does not exist yet -> Auto-create official ChildTask directly from teacher column!
-          writes.push(addChildTask({
+          // รหัสงานมาจากช่องในชีต (ไม่สุ่ม) -> ดึงซ้อนกัน 2 รอบก็ได้รหัสเดียวกัน ไม่เกิดงานซ้ำ
+          // ถ้ารหัสนี้เป็นของงานอื่นอยู่แล้ว (ครูแทรกคอลัมน์ งานเดิมย้ายช่อง) เติมเลขต่อท้าย
+          let newTaskId: string = col.id;
+          for (let n = 2; usedTaskIds.has(newTaskId); n++) newTaskId = `${col.id}_${n}`;
+          usedTaskIds.add(newTaskId);
+          writes.push(createChildTaskOnce(newTaskId, {
             student_name: studentName,
             subject: col.subject,
             task_name: col.column_name,
@@ -210,6 +207,14 @@ export async function POST(request: Request) {
             note: ''
           }));
         }
+      }
+
+      // งานเดิมที่ไม่มีคู่ในชีตแล้ว (ครูลบช่อง หรือเป็นชิ้นซ้ำ) -> ปลดออกจากช่อง ไม่ลบ
+      // ไม่งั้นงานใหม่ที่ครูใส่ในช่องนั้นทีหลังจะได้สถานะของงานเก่าไป (ชื่องานเดิมกลับมา = จับคู่ได้เหมือนเดิม)
+      const syncedSheets = new Set(allTeacherCols.map(c => sheetOfColumnId(c.id)));
+      for (const t of childTasks) {
+        if (matchedTaskIds.has(t.id!) || !t.teacher_column_id) continue;
+        if (syncedSheets.has(sheetOfColumnId(t.teacher_column_id))) writes.push(updateChildTask(t.id!, { teacher_column_id: null }));
       }
       await Promise.all(writes);
     } catch (e) {

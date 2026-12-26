@@ -11,6 +11,7 @@ import {
   where,
   setDoc,
   writeBatch,
+  runTransaction,
   serverTimestamp,
   Timestamp
 } from "firebase/firestore";
@@ -111,6 +112,11 @@ export async function deleteMyTask(id: string) {
  * Fetch all tasks for a specific child
  */
 export async function getChildTasks(studentName: string): Promise<ChildTask[]> {
+  return hideDuplicateTasks(await getAllChildTasks(studentName));
+}
+
+/** เหมือน getChildTasks แต่รวมชิ้นที่ซ้ำ (ซ่อนอยู่) ด้วย - ใช้ตอนดึงข้อมูลจากครูเท่านั้น */
+export async function getAllChildTasks(studentName: string): Promise<ChildTask[]> {
   if (!studentName) return [];
   const q = query(
     collection(db, CHILD_TASKS_COLLECTION),
@@ -118,6 +124,27 @@ export async function getChildTasks(studentName: string): Promise<ChildTask[]> {
   );
   const querySnapshot = await getDocs(q);
   return querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as ChildTask));
+}
+
+/**
+ * งานในชีตครู 1 ช่อง ต้องมีงานฝั่งเด็กแค่ 1 ชิ้น - ถ้ามีซ้ำ (เคยเกิดตอนดึงข้อมูลซ้อนกัน) ใช้ชิ้นเดียว
+ * เลือกชิ้นที่เด็กทำไปแล้วมากสุด (มีประวัติมากสุด แล้วค่อยดูที่แก้ล่าสุด) ชิ้นที่เหลือแค่ไม่แสดง ไม่ได้ลบ
+ */
+export function hideDuplicateTasks(tasks: ChildTask[]): ChildTask[] {
+  const millis = (t: ChildTask) => (t.updated_at as Timestamp | undefined)?.toMillis?.() || 0;
+  const isBetter = (a: ChildTask, b: ChildTask) => {
+    const history = (a.revision_history?.length || 0) - (b.revision_history?.length || 0);
+    if (history !== 0) return history > 0;
+    if (millis(a) !== millis(b)) return millis(a) > millis(b);
+    return (a.id || '') < (b.id || '');
+  };
+  const best = new Map<string, ChildTask>();
+  for (const t of tasks) {
+    if (!t.teacher_column_id) continue;
+    const current = best.get(t.teacher_column_id);
+    if (!current || isBetter(t, current)) best.set(t.teacher_column_id, t);
+  }
+  return tasks.filter(t => !t.teacher_column_id || best.get(t.teacher_column_id) === t);
 }
 
 /**
@@ -130,6 +157,19 @@ export async function addChildTask(task: Omit<ChildTask, "id" | "created_at" | "
     updated_at: serverTimestamp()
   });
   return docRef.id;
+}
+
+/**
+ * สร้างงานด้วยรหัสที่กำหนดเอง ถ้ามีรหัสนี้อยู่แล้วจะไม่ทำอะไร (ไม่ทับของเดิม)
+ * ใช้ตอนดึงข้อมูลจากครู: ดึงซ้อนกันกี่รอบก็ได้งานชิ้นเดียว
+ */
+export async function createChildTaskOnce(taskId: string, task: Omit<ChildTask, "id" | "created_at" | "updated_at">) {
+  const docRef = doc(db, CHILD_TASKS_COLLECTION, taskId);
+  await runTransaction(db, async (tx) => {
+    const existing = await tx.get(docRef);
+    if (existing.exists()) return;
+    tx.set(docRef, { ...task, created_at: serverTimestamp(), updated_at: serverTimestamp() });
+  });
 }
 
 /**
