@@ -5,7 +5,7 @@ import { getTeacherColumns, TeacherColumn, getChildTasks, ChildTask, getGlobalSe
 import Link from 'next/link';
 import NameLoading from '@/components/NameLoading';
 import { isHomeworkDemoUrl, getHomeworkDemo } from '@/lib/homeworkDemo';
-import { WAIT_ALERT_DAYS, isWaitingForTeacher, waitingDays, waitingSince } from '@/lib/homeworkRules';
+import { isWaitingForTeacher, waitingSince, isNeedsFix } from '@/lib/homeworkRules';
 import { ArrowLeft, Printer, Filter } from 'lucide-react';
 
 export default function PrintPendingPage() {
@@ -208,7 +208,6 @@ export default function PrintPendingPage() {
                   {cols.map((col) => {
                     const linkedTask = colToTaskMap.get(col.id);
                     const isWaiting = isWaitingForTeacher(linkedTask);
-                    const days = isWaiting ? waitingDays(linkedTask!) : 0;
 
                     return (
                       <tr key={col.id} className="border-b border-black">
@@ -219,9 +218,9 @@ export default function PrintPendingPage() {
 
                         {/* Task info */}
                         <td className="py-2 px-3 align-middle leading-snug w-full">
-                          <div className="flex items-center justify-between gap-3">
+                          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                             {/* Left side: Task Name */}
-                            <div className="font-semibold text-gray-950 text-sm flex-1">
+                            <div className="font-semibold text-gray-950 text-sm flex-1 min-w-[55%]">
                               <span>{col.column_name}</span>
 
                               {/* Tags: งานในคาบ before การบ้าน */}
@@ -235,15 +234,13 @@ export default function PrintPendingPage() {
 
                             {/* Right side: Status Badge (only when submitted or done) */}
                             {isWaiting ? (
-                              days >= WAIT_ALERT_DAYS ? (
-                                <span className="inline-block border-2 border-black bg-gray-200 font-black text-[11px] px-2 py-0.5 rounded shrink-0">
-                                  ! ตามงาน: รออัปเดต {days} วัน
-                                </span>
-                              ) : (
-                                <span className="inline-block border border-black bg-gray-100 font-bold text-[11px] px-2 py-0.5 rounded shrink-0">
-                                  ✓ ทำเสร็จแล้ว รออัปเดต
-                                </span>
-                              )
+                              <span className="inline-block border border-black bg-gray-100 font-bold text-[11px] px-2 py-0.5 rounded shrink-0">
+                                ✓ ทำเสร็จแล้ว รออัปเดต
+                              </span>
+                            ) : isNeedsFix(col, linkedTask) ? (
+                              <span className="inline-block border-2 border-black bg-gray-200 font-black text-[11px] px-2 py-0.5 rounded shrink-0">
+                                ! ต้องแก้ไข
+                              </span>
                             ) : null}
                           </div>
                         </td>

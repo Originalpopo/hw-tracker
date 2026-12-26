@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { fetchGoogleSheetData, extractTeacherTasksForStudent, getSheetKey, teacherColumnIdPrefix } from '@/lib/googleSheets';
 import { replaceTeacherColumnsForStudent, saveSheetSubjects, getAllChildTasks, hideDuplicateTasks, updateChildTask, createChildTaskOnce, getTeacherColumns, getGlobalSettings } from '@/lib/db';
 import { matchColumns, sheetOfColumnId } from '@/lib/matchColumns';
+import { fetchColorBook, readTickColors, type ColorBook } from '@/lib/sheetColors';
 import type { TeacherColumn } from '@/lib/db';
 
 export async function POST(request: Request) {
@@ -44,6 +45,13 @@ export async function POST(request: Request) {
     // ดึงทุกชีทพร้อมกัน (แต่ละชีทใช้เวลารอ Google ~1 วินาที - ดึงทีละชีทต่อกัน 15 วิชาเคยใช้ ~17 วินาที)
     // ระหว่างนั้นอ่านคอลัมน์เดิมจาก Firestore ไปพร้อมกันด้วย
     const existingColumnsPromise = getTeacherColumns(studentName);
+    // โหลดข้อมูลสีของชีต (ไฟล์ละครั้ง) ไปพร้อมกัน - อ่านไม่ได้ก็ยังดึงงานต่อได้
+    const docIdOf = (url: string) => url.match(/\/d\/([a-zA-Z0-9-_]+)/)?.[1] || '';
+    const docIds: string[] = [...new Set<string>(sheetUrls.map(docIdOf).filter(Boolean))];
+    const colorBooksPromise = Promise.all(docIds.map(async (id): Promise<[string, ColorBook | null]> => {
+      try { return [id, await fetchColorBook(id)]; }
+      catch (e) { console.error('Error reading tick colors:', e); return [id, null]; }
+    }));
     const fetchResults = await Promise.allSettled(sheetUrls.map((url: string) => fetchGoogleSheetData(url)));
 
     // ไล่ผลตามลำดับชีทในการตั้งค่า (ลำดับเดิม)
@@ -71,6 +79,13 @@ export async function POST(request: Request) {
     }
 
     // Phase 2: Extract columns using the determined subject
+    const colorBooks = new Map(await colorBooksPromise);
+    // id คอลัมน์ที่ครูติ๊ก -> true = ติ๊กสี (ต้องแก้ไข), false = ติ๊กดำ, undefined = อ่านสีไม่ได้
+    const tickColors = new Map<string, boolean | undefined>();
+    for (const [id, book] of colorBooks) {
+      if (book) continue;
+      failedSheets.push({ url: sheetUrls.find((u: string) => docIdOf(u) === id) || id, error: 'อ่านสีติ๊กในชีตไม่ได้รอบนี้ - งานที่ "ต้องแก้ไข" ใช้ข้อมูลเดิมไว้ก่อน ลองกดอัปเดตอีกครั้ง' });
+    }
     const sheetSubjects: string[] = [];
     for (const sheet of fetchedSheets) {
       let finalSubject = sheet.tabName;
@@ -81,6 +96,14 @@ export async function POST(request: Request) {
       sheetSubjects.push(finalSubject.trim());
       const { tasks: cols, match, reason } = extractTeacherTasksForStudent(sheet.data, studentName, finalSubject, rollNumber, getSheetKey(sheet.url));
       allTeacherCols.push(...cols);
+      const ticked = cols.filter(c => c.is_checked);
+      if (ticked.length > 0 && match.row) {
+        const book = colorBooks.get(docIdOf(sheet.url));
+        const colors = book ? readTickColors(book, sheet.tabName, sheet.data, sheet.data.indexOf(match.row)) : null;
+        ticked.forEach(c => tickColors.set(c.id, colors?.get(c.sequence! + 1)));
+        const unread = ticked.filter(c => tickColors.get(c.id) === undefined).length;
+        if (book && unread > 0) failedSheets.push({ url: sheet.url, error: `ชีทวิชา "${finalSubject}" อ่านสีติ๊กไม่ได้ ${unread} งาน - ใช้สถานะ "ต้องแก้ไข" เดิมไว้ก่อน ลองกดอัปเดตอีกครั้ง` });
+      }
       if (reason !== 'ok') keepOldSheetUrls.add(sheet.url);
 
       if (reason === 'no_roster') {
@@ -115,7 +138,11 @@ export async function POST(request: Request) {
     // เก็บวันที่เห็นงานครั้งแรกไว้ตามชื่องาน (ครูแทรก/ย้ายคอลัมน์แล้ว งานเดิมต้องไม่กลายเป็น "งานใหม่")
     const seenBefore = matchColumns(allTeacherCols, existingColumns.map(c => ({ colId: c.id, subject: c.subject, name: c.column_name, col: c })));
     for (const col of allTeacherCols) {
-      col.first_seen_at = seenBefore.get(col.id)?.col.first_seen_at || currentSyncTime;
+      const before = seenBefore.get(col.id)?.col;
+      col.first_seen_at = before?.first_seen_at || currentSyncTime;
+      // ติ๊กสีส้ม = ยังไม่จบงาน -> นับเป็น "ครูยังไม่ติ๊ก" ทุกหน้า และมีป้ายต้องแก้ไข
+      col.needs_fix = col.is_checked && (tickColors.get(col.id) ?? !!before?.needs_fix);
+      if (col.needs_fix) col.is_checked = false;
     }
 
     // งานเดิมของชีทที่ดึงไม่สำเร็จรอบนี้ - เก็บไว้ตามเดิม (ไม่นับซ้ำกับงานที่เพิ่งดึงได้)
@@ -180,9 +207,19 @@ export async function POST(request: Request) {
             updates.status = 'Verified';
             needsUpdate = true;
           }
-          // If teacher unchecked it and it was Verified
-          else if (!col.is_checked && linkedTask.status === 'Verified') {
+          // ครูเพิ่งติ๊กเป็นสีส้ม -> ต้องแก้ไข (ถ้าส้มอยู่ก่อนแล้ว ไม่ทับที่เด็กกด "แก้ไขเสร็จแล้ว")
+          else if (col.needs_fix && !seenBefore.get(col.id)?.col.needs_fix && linkedTask.status !== 'Rework') {
+            const revision = (linkedTask.revision_count || 1) + 1;
             updates.status = 'Rework';
+            updates.revision_count = revision;
+            updates.revision_history = [...(linkedTask.revision_history || []), {
+              revision, action: 'rework_requested', note: `ครูติ๊กสีส้ม ให้แก้ไข (เข้าสู่รอบที่ ${revision})`, timestamp: currentSyncTime,
+            }];
+            needsUpdate = true;
+          }
+          // ครูเอาติ๊กออก -> กลับไปเป็นยังไม่ทำ (ต้องแก้ไข = เฉพาะติ๊กสีส้ม หรือกด "ครูให้แก้ไข" เอง)
+          else if (!col.is_checked && linkedTask.status === 'Verified') {
+            updates.status = 'Todo';
             needsUpdate = true;
           }
 
@@ -202,7 +239,7 @@ export async function POST(request: Request) {
             task_name: col.column_name,
             teacher_column_id: col.id,
             task_type: 'official',
-            status: col.is_checked ? 'Verified' : 'Todo',
+            status: col.is_checked ? 'Verified' : col.needs_fix ? 'Rework' : 'Todo',
             date: new Date().toISOString().split('T')[0],
             note: ''
           }));

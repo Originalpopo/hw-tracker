@@ -22,14 +22,16 @@ const ROWS: [string, string, boolean, TaskStatus | null, number?][] = [
   ['คณิตศาสตร์+เพิ่มเติม', 'แบบฝึกหัด 6.1 (ครูติ๊กแล้ว - ต้องไม่โผล่ในงานค้าง)', true, 'Verified'],
   ['คณิตศาสตร์+เพิ่มเติม', 'แบบฝึกหัด 6.2 (ยังไม่ทำ)', false, 'Todo'],
   ['คณิตศาสตร์+เพิ่มเติม', 'แบบฝึกหัด 6.3 (ทำเสร็จวันนี้ รออัปเดต)', false, 'Submitted', 0],
-  ['คณิตศาสตร์+เพิ่มเติม', 'แบบฝึกหัด 6.4 (ทำเสร็จ 10 วันแล้ว ครูยังไม่ติ๊ก - ต้องเตือน)', false, 'Submitted', 10],
+  ['คณิตศาสตร์+เพิ่มเติม', 'แบบฝึกหัด 6.4 (รออัปเดต)', false, 'Submitted', 10],
   ['ภาษาไทย', 'ใบงานคำควบกล้ำ (ครูให้แก้ไข)', false, 'Rework'],
   ['ภาษาไทย', 'เรียงความบ้านของฉัน (ยังไม่ทำ)', false, 'Todo'],
   ['ภาษาอังกฤษ', 'Workbook p.14 (ฝั่งลูกค้างสถานะ Verified แต่ครูยังไม่ติ๊ก - ต้องอยู่ช่องยังไม่ทำ)', false, 'Verified'],
   ['ภาษาอังกฤษ', 'Workbook p.15 (ส่งแล้ว ครูติ๊กแล้ว - ต้องไม่โผล่ในงานค้าง)', true, 'Submitted', 2],
   ['ทักษะภาษาจีน', '练习本 แบบฝึกหัด หน้าที่ 38 (ยังไม่ทำ)', false, 'Todo'],
-  ['ทักษะภาษาจีน', '练习本 แบบฝึกหัด หน้าที่ 39 (ทำเสร็จ 3 วันแล้ว รออัปเดต)', false, 'Submitted', 3],
-  ['วิทยาศาสตร์', 'สมุดบันทึกการทดลอง (สถานะ "ทำเสร็จ รอส่ง" จากระบบเดิม 8 วัน - ต้องเตือน)', false, 'Done', 8],
+  ['ทักษะภาษาจีน', '练习本 แบบฝึกหัด หน้าที่ 39 (รออัปเดต)', false, 'Submitted', 3],
+  ['วิทยาศาสตร์', 'สมุดบันทึกการทดลอง (สถานะ "ทำเสร็จ รอส่ง" จากระบบเดิม - รออัปเดต)', false, 'Done', 8],
+  ['สังคมฯ', 'แบบฝึกหัดหน้า 170 (ครูติ๊กสีส้ม - ต้องแก้ไข)', false, 'Rework'],
+  ['สังคมฯ', 'แบบฝึกหัดหน้า 171 (ครูติ๊กสีส้ม เด็กแก้แล้ว - รออัปเดต)', false, 'Submitted', 1],
 ];
 
 /** กำหนดส่งสมมติ: แถวที่ -> อีกกี่วันถึงวันส่ง (ติดลบ = เลยกำหนด) */
@@ -46,13 +48,14 @@ export function getHomeworkDemo(studentName: string): { cols: TeacherColumn[]; t
   const tasks: ChildTask[] = [];
   ROWS.forEach(([subject, name, checked, status, daysAgo], i) => {
     const id = `demo_col_${i}`;
-    cols.push({ id, subject, column_name: name, is_checked: checked, last_synced: now, student_name: studentName, sequence: i + 1, first_seen_at: now.getTime() - 5 * DAY });
+    cols.push({ id, subject, column_name: name, is_checked: checked, needs_fix: name.includes('ครูติ๊กสีส้ม'), last_synced: now, student_name: studentName, sequence: i + 1, first_seen_at: now.getTime() - 5 * DAY });
     if (status) {
       const doneAt = typeof daysAgo === 'number' ? now.getTime() - daysAgo * DAY - 60 * 1000 : undefined;
       tasks.push({
         id: `demo_task_${i}`, subject, task_name: name, status,
         created_at: new Date(now.getTime() - 20 * DAY), updated_at: doneAt ? new Date(doneAt) : now,
         teacher_column_id: id, student_name: studentName, task_type: 'official',
+        ...(status === 'Rework' ? { revision_count: 2 } : {}),
         ...(i in DUE_IN_DAYS ? { due_date: localDate(now.getTime() + DUE_IN_DAYS[i] * DAY) } : {}),
         revision_history: doneAt
           ? [{ revision: 1, action: status === 'Done' ? 'parent_reviewed' : 'submitted', note: 'ข้อมูลสมมติ', timestamp: doneAt }]

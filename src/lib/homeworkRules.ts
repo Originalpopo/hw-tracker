@@ -3,17 +3,24 @@
 // ขั้นตอนงาน:
 //   ครูสั่งงาน (มีเด็กอย่างน้อย 1 คนถูกติ๊กในชีต) -> เด็ก "ยังไม่ทำ"
 //   -> เด็กกด "ทำเสร็จแล้ว" = รอครูติ๊ก (เราตรวจไม่ได้ว่าส่งจริงไหม รู้ได้จากติ๊กครูเท่านั้น)
-//   -> ครูติ๊กในชีต = จบงาน
-// ถ้ากดทำเสร็จแล้วผ่านไป WAIT_ALERT_DAYS วันครูยังไม่ติ๊ก ให้เตือน (อาจยังไม่ได้ส่ง หรือส่งแล้วแต่ต้องแก้)
-import { ChildTask } from './db';
-
-export const WAIT_ALERT_DAYS = 7;
-
-const DAY_MS = 24 * 60 * 60 * 1000;
+//   -> ครูติ๊ก (สีดำ) ในชีต = จบงาน
+//   -> ครูติ๊กสีส้ม = "ต้องแก้ไข" -> เด็กกด "แก้ไขเสร็จแล้ว" = รอครูเปลี่ยนเป็นติ๊กดำ
+// ไม่นับ/ไม่แสดงว่าค้างหรือรอมากี่วัน (ผู้ใช้ขอเอาออกทั้งเว็บ 2026-12-26)
+import { ChildTask, TeacherColumn } from './db';
 
 /** เด็กกด "ทำเสร็จแล้ว" แล้ว และกำลังรอครูติ๊ก ('Done' คือสถานะจากระบบเดิมที่แยกจังหวะ "รอส่ง" ไว้ - นับรวมด้วย) */
 export function isWaitingForTeacher(task: ChildTask | undefined | null): boolean {
   return !!task && (task.status === 'Submitted' || task.status === 'Done');
+}
+
+/**
+ * งานที่ต้องแก้ไข: ครูติ๊กเป็นสีส้ม หรือกด "ครูให้แก้ไข" เอง (รอบที่ 2 ขึ้นไป)
+ * Rework ที่ไม่มีเลขรอบ = ของเดิมตอนครูเอาติ๊กออก -> เป็นแค่งานยังไม่ทำ
+ * และเด็กยังไม่ได้กด "แก้ไขเสร็จแล้ว"
+ */
+export function isNeedsFix(col: TeacherColumn | undefined | null, task: ChildTask | undefined | null): boolean {
+  if (!col || col.is_checked || isWaitingForTeacher(task)) return false;
+  return !!col.needs_fix || (task?.status === 'Rework' && (task.revision_count || 1) > 1);
 }
 
 function toMillis(v: unknown): number {
@@ -38,14 +45,11 @@ export function waitingSince(task: ChildTask): number {
   return toMillis(task.updated_at) || toMillis(task.created_at);
 }
 
-/** รอครูติ๊กมาแล้วกี่วัน (นับเต็มวัน) */
-export function waitingDays(task: ChildTask, now = Date.now()): number {
-  const since = waitingSince(task);
-  if (!since) return 0;
-  return Math.max(0, Math.floor((now - since) / DAY_MS));
-}
-
-/** รอครูติ๊กครบ WAIT_ALERT_DAYS วันแล้ว -> ต้องเตือน */
-export function isWaitTooLong(task: ChildTask, now = Date.now()): boolean {
-  return isWaitingForTeacher(task) && waitingDays(task, now) >= WAIT_ALERT_DAYS;
+/**
+ * % ความคืบหน้าที่แสดง = งานที่ครูติ๊กแล้ว + งานที่ทำเสร็จแล้วรออัปเดต (เป็นกำลังใจให้ลูก)
+ * ขึ้น 100% เฉพาะเมื่อครบจริง ไม่ปัดเศษขึ้น
+ */
+export function progressOf(done: number, total: number): number {
+  if (total === 0) return 0;
+  return done >= total ? 100 : Math.min(99, Math.round((done / total) * 100));
 }

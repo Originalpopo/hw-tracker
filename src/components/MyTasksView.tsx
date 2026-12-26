@@ -17,7 +17,6 @@ const KIND: Record<MyTaskKind, { label: string; Icon: typeof Home; cls: string }
 };
 
 const BADGE_TONE: Record<DueTone, string> = {
-  overdue: 'bg-rose-600 text-white',
   soon: 'bg-amber-100 text-amber-800',
   later: 'bg-gray-100 text-gray-600',
 };
@@ -95,13 +94,8 @@ export default function MyTasksView({ studentName, subjects, filterSubject, onFi
   const donePageItems = done.slice((page - 1) * DONE_PAGE_SIZE, page * DONE_PAGE_SIZE);
 
   const summary = useMemo(() => {
-    let overdue = 0, soon = 0;
-    todo.forEach(t => {
-      const d = daysUntilDue(t.due_date);
-      if (d === null) return;
-      if (d < 0) overdue++; else if (d <= 1) soon++;
-    });
-    return { overdue, soon, todo: todo.length };
+    const soon = todo.filter(t => { const d = daysUntilDue(t.due_date); return d === 0 || d === 1; }).length;
+    return { soon, todo: todo.length };
   }, [todo]);
 
   const patchLocal = (id: string, data: Partial<MyTask>) =>
@@ -190,18 +184,14 @@ export default function MyTasksView({ studentName, subjects, filterSubject, onFi
       <div className="flex flex-col gap-3 @4xl:flex-row @4xl:items-center">
         <div className="@4xl:w-[260px] shrink-0">{switcher}</div>
         <div className="flex-1 flex justify-center min-w-0">
-        <div className="grid grid-cols-3 gap-2 w-full @4xl:w-[360px]">
+        <div className="grid grid-cols-2 gap-2 w-full @4xl:w-[360px]">
           <div className="bg-rose-50 rounded-xl px-2 py-2.5 text-center">
-            <div className="text-2xl font-extrabold text-rose-700 leading-tight">{summary.overdue}</div>
-            <div className="text-[11px] sm:text-xs font-semibold text-rose-800">เลยกำหนด</div>
+            <div className="text-2xl font-extrabold text-rose-700 leading-tight">{summary.todo}</div>
+            <div className="text-[11px] sm:text-xs font-semibold text-rose-800">ยังไม่ทำ</div>
           </div>
           <div className="bg-amber-50 rounded-xl px-2 py-2.5 text-center">
             <div className="text-2xl font-extrabold text-amber-700 leading-tight">{summary.soon}</div>
             <div className="text-[11px] sm:text-xs font-semibold text-amber-800">ส่งวันนี้/พรุ่งนี้</div>
-          </div>
-          <div className="bg-[#eef3fc] rounded-xl px-2 py-2.5 text-center">
-            <div className="text-2xl font-extrabold text-[#486cb8] leading-tight">{summary.todo}</div>
-            <div className="text-[11px] sm:text-xs font-semibold text-[#3b5a9e]">ยังไม่ทำ</div>
           </div>
         </div>
         </div>
@@ -407,7 +397,7 @@ function Card({ task, badge, actions, children }: { task: MyTask; badge: { label
   return (
     <article className={clsx(
       'bg-white p-4 rounded-2xl shadow-xs border transition-all',
-      badge?.tone === 'overdue' ? 'border-rose-200' : badge?.tone === 'soon' ? 'border-amber-200' : 'border-[#e2e8f0]'
+      badge?.tone === 'soon' ? 'border-amber-200' : 'border-[#e2e8f0]'
     )}>
       <div className="flex justify-between items-start gap-1 mb-2">
         <div className="flex items-center gap-1.5 flex-wrap min-w-0">

@@ -7,6 +7,15 @@ This version has breaking changes — APIs, conventions, and file structure may 
 
 ## UI Design Guidelines
 
+### 0. Minimal First (user's rule, 2026-12-26 — overrides every other rule below)
+The user wants this site minimal: no walls of text or explanations cluttering the view. The design itself must make things clear.
+- **Little text**: labels of 1-3 words. No explanatory sentences, hints or descriptions on the page unless the user cannot act without them. A page subtitle is optional: leave it out if the title is enough.
+- **Show, don't explain**: use colour, icon, number and position. One colour = one meaning.
+- **Merge, don't split**: one badge per status. Do not add sub-statuses, extra counters or repeated numbers.
+- **No day counts**: never show how many days a task is overdue or has been waiting, and no "overdue" sub-status. Not done is just "ยังไม่ทำ"; done but not ticked is just "รออัปเดต".
+- **Details on tap**: put secondary information in the detail popup, not on the main view.
+- **Before adding anything**, ask whether something can be removed or merged instead.
+
 ### 1. Typography Standard (Google Fonts Thai: Noto Sans Thai + Inter)
 All text elements across the app must strictly follow the **6-Level Semantic Typography Scale**:
 1. **Page Title (`h1`)**: `text-2xl sm:text-3xl font-bold tracking-tight text-gray-900` (or `text-page-title`)

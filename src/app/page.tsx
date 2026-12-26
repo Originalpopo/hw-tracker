@@ -3,12 +3,11 @@
 import { useState, useEffect } from 'react';
 import { getChildTasks, ChildTask, getGlobalSettings, getTeacherColumns, TeacherColumn, MyTask, getMyTasks } from '@/lib/db';
 import { isHomeworkDemoUrl, getHomeworkDemo, getMyTasksDemo } from '@/lib/homeworkDemo';
-import { WAIT_ALERT_DAYS, isWaitingForTeacher, isWaitTooLong } from '@/lib/homeworkRules';
-import { Trophy, Star, Flame, Zap, BookOpen, ListTodo, CheckSquare, FileText, Clock, AlertTriangle, RefreshCcw, PenLine } from 'lucide-react';
+import { isWaitingForTeacher, isNeedsFix, progressOf } from '@/lib/homeworkRules';
+import { Trophy, Star, Flame, Zap, BookOpen, ListTodo, CheckSquare, FileText, RefreshCcw, PenLine, Wrench } from 'lucide-react';
 import { clsx } from 'clsx';
 import Link from 'next/link';
 import NameLoading from '@/components/NameLoading';
-import { assignedAt, daysUntilDue } from '@/lib/dueDate';
 import confetti from 'canvas-confetti';
 
 interface SubjectStatDetail {
@@ -19,17 +18,16 @@ interface SubjectStatDetail {
   /** วงกลมใต้แถบ: 1 วง = งานที่ครูยังไม่ติ๊ก 1 ชิ้น */
   dots: { kind: PendingDot; name: string }[];
   /** งานของฉัน (บันทึกเอง แยกจากชีตครู - ไม่นับรวมกับตัวเลขของชีตครู) */
-  mine: { total: number; done: number; dots: { kind: 'late' | 'todo'; name: string }[] };
+  mine: { total: number; done: number; dots: { kind: 'todo'; name: string }[] };
 }
 
-// งานค้างเกินกี่วัน (นับจากวันที่ครูสั่ง - ดู assignedAt) ถึงเปลี่ยนวงกลมเป็นสีแดง
-const STALE_TODO_DAYS = 3;
-type PendingDot = 'late' | 'todo' | 'waiting';
-const DOT_ORDER: Record<PendingDot, number> = { late: 0, todo: 1, waiting: 2 };
+// วงกลมงาน: สีชุดเดียวกับช่องงานในหน้างานทั้งหมด (แดง = ยังไม่ทำ, ฟ้า = รออัปเดต, ส้ม = ต้องแก้ไข)
+type PendingDot = 'fix' | 'todo' | 'waiting';
+const DOT_ORDER: Record<PendingDot, number> = { fix: 0, todo: 1, waiting: 2 };
 const DOT_STYLE: Record<PendingDot, { cls: string; label: string }> = {
-  late: { cls: 'bg-rose-500', label: `ยังไม่ทำ ค้างเกิน ${STALE_TODO_DAYS} วัน` },
-  todo: { cls: 'bg-amber-400', label: 'ยังไม่ทำ' },
-  waiting: { cls: 'bg-sky-500', label: 'ทำเสร็จแล้ว รออัปเดต' },
+  fix: { cls: 'bg-orange-200 border-orange-500 text-orange-700', label: 'ต้องแก้ไข' },
+  todo: { cls: 'bg-rose-200 border-rose-500', label: 'ยังไม่ทำ' },
+  waiting: { cls: 'bg-blue-200 border-blue-500', label: 'รออัปเดต' },
 };
 
 export default function DashboardOverview() {
@@ -124,17 +122,22 @@ export default function DashboardOverview() {
   tasks.forEach(t => { if (t.teacher_column_id) taskByCol.set(t.teacher_column_id, t); });
 
   const totalTasks = officialCols.length;
-  const officialTotal = totalTasks;
 
   const completedTasks = officialCols.filter(c => c.is_checked).length;
-  const officialCompleted = completedTasks;
 
-  const pendingTasks = totalTasks - completedTasks;
   const uncheckedCols = officialCols.filter(c => !c.is_checked);
   const waitingCount = uncheckedCols.filter(c => isWaitingForTeacher(taskByCol.get(c.id))).length;
-  const waitTooLongCount = uncheckedCols.filter(c => { const t = taskByCol.get(c.id); return !!t && isWaitTooLong(t); }).length;
+  // ต้องเคลียร์ = เด็กยังไม่ได้ทำ (ทำเสร็จแล้วรอครูติ๊ก นับแยกที่ waitingCount)
+  const todoTasks = uncheckedCols.length - waitingCount;
+  const fixCount = uncheckedCols.filter(c => isNeedsFix(c, taskByCol.get(c.id))).length;
 
-  const progressPercent = totalTasks === 0 ? 0 : Math.round((completedTasks / totalTasks) * 100);
+  // % = ครูติ๊กแล้ว + ทำเสร็จรออัปเดต, ถ้วยรางวัล/พลุ = ครูติ๊กครบทุกงานเท่านั้น
+  const progressPercent = progressOf(completedTasks + waitingCount, totalTasks);
+  const checkedPercent = totalTasks === 0 ? 0 : (completedTasks / totalTasks) * 100;
+  const allChecked = totalTasks > 0 && completedTasks === totalTasks;
+
+  // ปลายช่วงฟ้าอ่อนในแถบ = ครูติ๊กแล้ว + ทำเสร็จรอครูติ๊ก (ตัวเลข % ยังนับเฉพาะครูติ๊ก)
+  const withWaitingPercent = totalTasks === 0 ? 0 : ((completedTasks + waitingCount) / totalTasks) * 100;
 
   const getProgressColorClass = (percent: number) => {
     if (percent === 100) return 'text-emerald-600';
@@ -146,7 +149,7 @@ export default function DashboardOverview() {
 
   // Trigger confetti when hitting 100%
   useEffect(() => {
-    if (progressPercent === 100 && totalTasks > 0) {
+    if (allChecked) {
       const duration = 3000;
       const end = Date.now() + duration;
 
@@ -172,7 +175,7 @@ export default function DashboardOverview() {
       };
       frame();
     }
-  }, [progressPercent, totalTasks]);
+  }, [allChecked]);
 
   if (!studentName && !nameReady) return <NameLoading />;
   if (!studentName) {
@@ -210,13 +213,7 @@ export default function DashboardOverview() {
     if (isDone) subjectStats[sub].done += 1;
     if (!isDone) {
       const t = taskByCol.get(c.id);
-      let kind: PendingDot;
-      if (isWaitingForTeacher(t)) kind = 'waiting';
-      else {
-        const since = assignedAt({ assignedDate: t?.assigned_date, taskName: c.column_name, firstSeenAt: c.first_seen_at });
-        const ageDays = since ? Math.floor((Date.now() - since) / (24 * 60 * 60 * 1000)) : 0;
-        kind = ageDays > STALE_TODO_DAYS ? 'late' : 'todo';
-      }
+      const kind: PendingDot = isWaitingForTeacher(t) ? 'waiting' : isNeedsFix(c, t) ? 'fix' : 'todo';
       subjectStats[sub].dots.push({ kind, name: t?.task_name || c.column_name });
     }
 
@@ -225,7 +222,6 @@ export default function DashboardOverview() {
   });
 
   // งานของฉัน: แถบ + วงกลมอีกชุดในการ์ดวิชาเดียวกัน
-  // แดง = เลยกำหนดส่ง (หรือไม่มีกำหนดส่งแต่สั่งมาเกิน 3 วัน), เหลือง = ยังไม่ทำ
   myTasks.forEach(t => {
     const sub = (t.subject || '').trim();
     if (!sub) return;
@@ -235,11 +231,7 @@ export default function DashboardOverview() {
     const m = subjectStats[sub].mine;
     m.total += 1;
     if (t.status === 'done') { m.done += 1; return; }
-    const due = daysUntilDue(t.due_date);
-    const since = assignedAt({ assignedDate: t.assigned_date });
-    const ageDays = since ? Math.floor((Date.now() - since) / (24 * 60 * 60 * 1000)) : 0;
-    const late = due !== null ? due < 0 : ageDays > STALE_TODO_DAYS;
-    m.dots.push({ kind: late ? 'late' : 'todo', name: t.detail });
+    m.dots.push({ kind: 'todo', name: t.detail });
   });
 
   const subjects = Object.keys(subjectStats).sort((a, b) => a.localeCompare(b, 'th'));
@@ -271,16 +263,27 @@ export default function DashboardOverview() {
         <div className="relative z-10 flex items-center gap-4 sm:gap-6">
           {/* Integrated Progress Bar */}
           <div className="flex-1 min-w-0 bg-black/20 backdrop-blur-xs rounded-full h-6 shadow-inner relative mr-3">
+            {waitingCount > 0 && (
+              <div
+                title={`ทำเสร็จ รออัปเดต ${waitingCount} งาน`}
+                className="absolute inset-y-0 left-0 rounded-full bg-sky-200/60 transition-all duration-1000 ease-out"
+                style={{ width: animateBars ? `${withWaitingPercent}%` : '0%' }}
+              />
+            )}
             <div
               className={clsx(
-                "h-full rounded-full transition-all duration-1000 ease-out flex items-center justify-end relative",
-                progressPercent === 100 ? "bg-gradient-to-r from-emerald-400 to-emerald-500" : "bg-gradient-to-r from-amber-400 via-sky-300 to-emerald-400"
+                "h-full rounded-full transition-all duration-1000 ease-out relative",
+                "bg-gradient-to-r from-emerald-200 to-emerald-600"
               )}
-              style={{ width: animateBars ? `${progressPercent}%` : '0%' }}
+              style={{ width: animateBars ? `${checkedPercent}%` : '0%' }}
+            />
+            <div
+              className="absolute inset-y-0 left-0 transition-all duration-1000 ease-out pointer-events-none"
+              style={{ width: animateBars ? `${withWaitingPercent}%` : '0%' }}
             >
               {progressPercent > 0 && (
-                <span className="absolute -right-5 top-1/2 transform -translate-y-1/2 text-5xl sm:text-6xl drop-shadow-2xl z-10 pointer-events-none">
-                  {progressPercent === 100 ? '🏆' : <span className="inline-block rotate-45">🚀</span>}
+                <span className={clsx("absolute top-1/2 transform -translate-y-1/2 text-5xl sm:text-6xl drop-shadow-2xl z-10 pointer-events-none", allChecked ? "-right-5" : "left-[max(0px,calc(100%-3.5rem))] sm:left-[max(0px,calc(100%-4.4rem))]")}>
+                  {allChecked ? '🏆' : <span className="inline-block rotate-45">🚀</span>}
                 </span>
               )}
             </div>
@@ -298,7 +301,7 @@ export default function DashboardOverview() {
         <div className="py-5 md:py-2 flex flex-col justify-between">
           {/* ซ้าย: หัวข้อ + ป้าย / ขวาของหัวข้อ (ไม่ชิดขอบ ตรงแนวกันทุกชุด): ตัวเลข
               มือถือและจอกว้าง = วางข้างกัน, จอย่อ/iPad (3 คอลัมน์แคบ) = เรียงลงมาจัดกลาง: หัวข้อ, ตัวเลข, ป้าย */}
-          <div className="relative z-10 grid grid-cols-[13rem_auto] md:grid-cols-1 md:justify-items-center xl:grid-cols-[13rem_auto] xl:justify-items-start items-center gap-x-6 gap-y-3">
+          <div className="relative z-10 grid grid-cols-[13rem_auto] md:grid-cols-1 md:justify-items-center xl:grid-cols-[13rem_auto] xl:justify-items-start items-start gap-x-6 gap-y-3">
             <div className="min-w-0 md:contents xl:block">
               <div className="flex items-center">
                 <div className="w-9 h-9 rounded-xl bg-[#eef3fc] text-[#597ecf] flex items-center justify-center mr-3 shrink-0 shadow-2xs">
@@ -308,13 +311,6 @@ export default function DashboardOverview() {
                   <h3 className="text-base font-bold text-gray-900">ภารกิจทั้งหมด</h3>
                   <p className="text-gray-500 text-xs mt-0.5">งานที่ได้รับมอบหมาย</p>
                 </div>
-              </div>
-              {/* Breakdown Sub-row with Monotone Icons */}
-              <div className="mt-3 md:mt-0 md:order-last xl:mt-3 xl:order-none flex items-center md:justify-center xl:justify-start gap-2 text-xs font-semibold text-gray-600 flex-wrap">
-                <span className="inline-flex items-center gap-1.5 bg-[#f4f7fa] px-2.5 py-1 rounded-lg border border-[#e2e8f0]">
-                  <CheckSquare className="w-3.5 h-3.5 text-[#597ecf]" />
-                  ชีตครู: <strong className="text-gray-900">{officialTotal}</strong>
-                </span>
               </div>
             </div>
             <div className="flex items-baseline shrink-0">
@@ -328,7 +324,7 @@ export default function DashboardOverview() {
         <div className="py-5 md:py-2 flex flex-col justify-between">
           {/* ซ้าย: หัวข้อ + ป้าย / ขวาของหัวข้อ (ไม่ชิดขอบ ตรงแนวกันทุกชุด): ตัวเลข
               มือถือและจอกว้าง = วางข้างกัน, จอย่อ/iPad (3 คอลัมน์แคบ) = เรียงลงมาจัดกลาง: หัวข้อ, ตัวเลข, ป้าย */}
-          <div className="relative z-10 grid grid-cols-[13rem_auto] md:grid-cols-1 md:justify-items-center xl:grid-cols-[13rem_auto] xl:justify-items-start items-center gap-x-6 gap-y-3">
+          <div className="relative z-10 grid grid-cols-[13rem_auto] md:grid-cols-1 md:justify-items-center xl:grid-cols-[13rem_auto] xl:justify-items-start items-start gap-x-6 gap-y-3">
             <div className="min-w-0 md:contents xl:block">
               <div className="flex items-center">
                 <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center mr-3 shrink-0 shadow-2xs">
@@ -336,25 +332,20 @@ export default function DashboardOverview() {
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-gray-900">ภารกิจที่ต้องเคลียร์!</h3>
-                  <p className="text-gray-500 text-xs mt-0.5">งานที่ครูยังไม่ติ๊ก</p>
+                  <p className="text-gray-500 text-xs mt-0.5">งานที่ยังไม่ได้ทำ และต้องแก้ไข</p>
                 </div>
               </div>
-              {/* Breakdown Sub-row with Monotone Icons */}
-              <div className="mt-3 md:mt-0 md:order-last xl:mt-3 xl:order-none flex items-center md:justify-center xl:justify-start gap-2 text-xs font-semibold text-gray-600 flex-wrap">
-                <span className="inline-flex items-center gap-1.5 bg-[#f4f7fa] px-2.5 py-1 rounded-lg border border-[#e2e8f0]">
-                  <Clock className="w-3.5 h-3.5 text-[#597ecf]" />
-                  ทำเสร็จ รออัปเดต: <strong className="text-gray-900">{waitingCount}</strong>
-                </span>
-                {waitTooLongCount > 0 && (
-                  <Link href="/homework" className="inline-flex items-center gap-1.5 bg-rose-50 px-2.5 py-1 rounded-lg border border-rose-200 text-rose-700">
-                    <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
-                    รอเกิน {WAIT_ALERT_DAYS} วัน: <strong>{waitTooLongCount}</strong>
+              {fixCount > 0 && (
+                <div className="mt-3 md:mt-0 md:order-last xl:mt-3 xl:order-none text-xs font-semibold">
+                  <Link href="/homework" className="inline-flex items-center gap-1.5 bg-orange-500 px-2.5 py-1 rounded-lg border border-orange-500 text-white">
+                    <Wrench className="w-3.5 h-3.5" />
+                    ต้องแก้ไข: <strong>{fixCount}</strong>
                   </Link>
-                )}
-              </div>
+                </div>
+              )}
             </div>
             <div className="flex items-baseline shrink-0">
-              <span className="text-4xl sm:text-5xl font-black text-amber-600">{pendingTasks}</span>
+              <span className="text-4xl sm:text-5xl font-black text-amber-600">{todoTasks}</span>
               <span className="ml-2 text-sm sm:text-base font-semibold text-gray-400">งาน</span>
             </div>
           </div>
@@ -364,7 +355,7 @@ export default function DashboardOverview() {
         <div className="py-5 md:py-2 flex flex-col justify-between">
           {/* ซ้าย: หัวข้อ + ป้าย / ขวาของหัวข้อ (ไม่ชิดขอบ ตรงแนวกันทุกชุด): ตัวเลข
               มือถือและจอกว้าง = วางข้างกัน, จอย่อ/iPad (3 คอลัมน์แคบ) = เรียงลงมาจัดกลาง: หัวข้อ, ตัวเลข, ป้าย */}
-          <div className="relative z-10 grid grid-cols-[13rem_auto] md:grid-cols-1 md:justify-items-center xl:grid-cols-[13rem_auto] xl:justify-items-start items-center gap-x-6 gap-y-3">
+          <div className="relative z-10 grid grid-cols-[13rem_auto] md:grid-cols-1 md:justify-items-center xl:grid-cols-[13rem_auto] xl:justify-items-start items-start gap-x-6 gap-y-3">
             <div className="min-w-0 md:contents xl:block">
               <div className="flex items-center">
                 <div className="w-9 h-9 rounded-xl bg-[#eff2f7] text-[#57627a] flex items-center justify-center mr-3 shrink-0 shadow-2xs">
@@ -374,13 +365,6 @@ export default function DashboardOverview() {
                   <h3 className="text-base font-bold text-gray-900">เก็บดาวได้แล้ว</h3>
                   <p className="text-gray-500 text-xs mt-0.5">งานที่ครูติ๊กแล้ว</p>
                 </div>
-              </div>
-              {/* Breakdown Sub-row with Monotone Icons */}
-              <div className="mt-3 md:mt-0 md:order-last xl:mt-3 xl:order-none flex items-center md:justify-center xl:justify-start gap-2 text-xs font-semibold text-gray-600 flex-wrap">
-                <span className="inline-flex items-center gap-1.5 bg-[#f4f7fa] px-2.5 py-1 rounded-lg border border-[#e2e8f0]">
-                  <CheckSquare className="w-3.5 h-3.5 text-[#57627a]" />
-                  ชีตครู: <strong className="text-gray-900">{officialCompleted}</strong>
-                </span>
               </div>
             </div>
             <div className="flex items-baseline shrink-0">
@@ -415,10 +399,13 @@ export default function DashboardOverview() {
             const stats = subjectStats[subject];
             const pendingCount = stats.total - stats.done;
             const waitingDotCount = stats.dots.filter(d => d.kind === 'waiting').length;
-            const todoCount = pendingCount - waitingDotCount;
-            const overallPercent = stats.total === 0 ? 0 : Math.round((stats.done / stats.total) * 100);
+            const fixDotCount = stats.dots.filter(d => d.kind === 'fix').length;
+            const todoCount = pendingCount - waitingDotCount - fixDotCount;
+            const overallPercent = stats.total === 0 ? 0 : progressOf(stats.done + waitingDotCount, stats.total);
 
-            const officialPercent = stats.officialTotal === 0 ? 100 : Math.round((stats.officialDone / stats.officialTotal) * 100);
+            const officialFinished = stats.officialDone + waitingDotCount;
+            const officialPercent = stats.officialTotal === 0 ? 100 : progressOf(officialFinished, stats.officialTotal);
+            const officialAllChecked = stats.officialDone === stats.officialTotal;
 
             const myTodo = stats.mine.total - stats.mine.done;
             const myPercent = stats.mine.total === 0 ? 0 : Math.round((stats.mine.done / stats.mine.total) * 100);
@@ -452,10 +439,16 @@ export default function DashboardOverview() {
                       <span>•</span>
                       <span className={!isCompleted ? "text-emerald-600 font-semibold" : "text-white font-semibold"}>เสร็จ {stats.done}</span>
                       {/* ค้าง = ยังไม่ทำ / รอครูติ๊ก = ทำเสร็จแล้วแต่ครูยังไม่ติ๊ก (แยกกัน สีตรงกับวงกลมใต้แถบ) */}
+                      {fixDotCount > 0 && (
+                        <>
+                          <span>•</span>
+                          <span className="bg-orange-500 text-white font-bold px-1.5 rounded">ต้องแก้ {fixDotCount}</span>
+                        </>
+                      )}
                       {todoCount > 0 && (
                         <>
                           <span>•</span>
-                          <span className="text-orange-500 font-bold">ค้าง {todoCount}</span>
+                          <span className="text-rose-600 font-bold">ค้าง {todoCount}</span>
                         </>
                       )}
                       {waitingDotCount > 0 && (
@@ -484,29 +477,40 @@ export default function DashboardOverview() {
                       <span className={clsx("flex items-center gap-1.5", !isCompleted ? "text-gray-700" : "text-emerald-50")}>
                         <CheckSquare className="w-3.5 h-3.5 opacity-80" />
                         <span>ชีตครู:</span>
-                        <span className="font-normal">{stats.officialDone}/{stats.officialTotal}</span>
+                        <span className="font-normal">{officialFinished}/{stats.officialTotal}</span>
                       </span>
                       <span className={!isCompleted ? "text-gray-600 font-bold" : "text-white font-bold"}>
                         {officialPercent}%
                       </span>
                     </div>
                     <div className={clsx("w-full rounded-full h-3 relative shadow-inner overflow-visible", !isCompleted ? "bg-[#f1f3f6]" : "bg-white/20")}>
+                      {waitingDotCount > 0 && (
+                        <div
+                          title={`ทำเสร็จ รออัปเดต ${waitingDotCount} งาน`}
+                          className="absolute inset-y-0 left-0 rounded-full bg-sky-200 transition-all duration-1000 ease-out"
+                          style={{ width: animateBars ? `${((stats.officialDone + waitingDotCount) / stats.officialTotal) * 100}%` : '0%' }}
+                        />
+                      )}
                       <div
                         className={clsx(
-                          "h-full rounded-full transition-all duration-1000 ease-out flex items-center justify-end relative",
-                          isCompleted ? "bg-white/70" : officialPercent === 100 ? "bg-gradient-to-r from-emerald-400 to-emerald-500" : "bg-gradient-to-r from-orange-300 via-amber-400 to-emerald-500"
+                          "h-full rounded-full transition-all duration-1000 ease-out relative",
+                          isCompleted ? "bg-white/70" : "bg-gradient-to-r from-emerald-200 to-emerald-600"
                         )}
-                        style={{ width: animateBars ? `${officialPercent}%` : '0%' }}
+                        style={{ width: animateBars ? `${(stats.officialDone / stats.officialTotal) * 100}%` : '0%' }}
+                      />
+                      <div
+                        className="absolute inset-y-0 left-0 transition-all duration-1000 ease-out pointer-events-none"
+                        style={{ width: animateBars ? `${(officialFinished / stats.officialTotal) * 100}%` : '0%' }}
                       >
                         {officialPercent > 0 && (
-                          <span className="absolute -right-3.5 top-1/2 -translate-y-1/2 text-2xl leading-none drop-shadow-md z-10 pointer-events-none flex items-center justify-center">
-                            {officialPercent === 100 ? '🏆' : <span className="inline-block rotate-45">✈️</span>}
+                          <span className={clsx("absolute top-1/2 -translate-y-1/2 text-2xl leading-none drop-shadow-md z-10 pointer-events-none flex items-center justify-center", officialAllChecked ? "-right-3.5" : "-right-0.5")}>
+                            {officialAllChecked ? '🏆' : <span className="inline-block rotate-45">✈️</span>}
                           </span>
                         )}
                       </div>
                     </div>
 
-                    {/* วงกลมงานที่ครูยังไม่ติ๊ก: แดง = ยังไม่ทำเกิน 3 วัน, เหลือง = ยังไม่ทำ, ฟ้า = รอครูติ๊ก */}
+                    {/* วงกลมงานที่ครูยังไม่ติ๊ก */}
                     {stats.dots.length > 0 && (
                       <div className="flex flex-wrap gap-1.5 mt-3" role="list" aria-label="งานที่ครูยังไม่ติ๊ก">
                         {[...stats.dots].sort((a, b) => DOT_ORDER[a.kind] - DOT_ORDER[b.kind]).map((d, i) => (
@@ -515,8 +519,10 @@ export default function DashboardOverview() {
                             role="listitem"
                             title={`${d.name} — ${DOT_STYLE[d.kind].label}`}
                             aria-label={`${d.name}: ${DOT_STYLE[d.kind].label}`}
-                            className={clsx("w-3.5 h-3.5 rounded-full ring-2 ring-white shadow-xs", DOT_STYLE[d.kind].cls)}
-                          />
+                            className={clsx("w-3.5 h-3.5 rounded-full border inline-flex items-center justify-center text-[10px] leading-none font-black", DOT_STYLE[d.kind].cls)}
+                          >
+                            {d.kind === 'fix' ? '!' : null}
+                          </span>
                         ))}
                       </div>
                     )}
@@ -552,7 +558,7 @@ export default function DashboardOverview() {
                               role="listitem"
                               title={`${d.name} — ${DOT_STYLE[d.kind].label}`}
                               aria-label={`${d.name}: ${DOT_STYLE[d.kind].label}`}
-                              className={clsx("w-3.5 h-3.5 rounded-full ring-2 ring-white shadow-xs", DOT_STYLE[d.kind].cls)}
+                              className={clsx("w-3.5 h-3.5 rounded-full border", DOT_STYLE[d.kind].cls)}
                             />
                           ))}
                         </div>

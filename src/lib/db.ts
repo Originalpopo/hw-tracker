@@ -51,7 +51,8 @@ export interface TeacherColumn {
   id: string; // Usually a combination of subject + column_name
   subject: string;
   column_name: string;
-  is_checked: boolean;
+  is_checked: boolean; // ครูติ๊กเรียบร้อย (ติ๊กสีส้ม = ยังไม่เรียบร้อย -> false และ needs_fix = true)
+  needs_fix?: boolean; // ครูติ๊กเป็นสีอื่นที่ไม่ใช่ดำ: ทำแล้วแต่ต้องไปหาครูและแก้ไข
   last_synced: Timestamp | Date;
   student_name: string; // The child's name for filtering
   sequence?: number; // Order index from Google Sheet

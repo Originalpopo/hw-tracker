@@ -5,7 +5,7 @@ import { getChildTasks, ChildTask, getGlobalSettings, getTeacherColumns, Teacher
 import Link from 'next/link';
 import NameLoading from '@/components/NameLoading';
 import { isHomeworkDemoUrl, getHomeworkDemo } from '@/lib/homeworkDemo';
-import { WAIT_ALERT_DAYS, isWaitingForTeacher, waitingDays, waitingSince } from '@/lib/homeworkRules';
+import { isWaitingForTeacher, waitingSince } from '@/lib/homeworkRules';
 import { ArrowLeft, Printer, Filter } from 'lucide-react';
 
 export default function PrintSubmittedPage() {
@@ -217,21 +217,6 @@ export default function PrintSubmittedPage() {
                               </span>
 
                             </div>
-
-                            {/* รอครูติ๊กมากี่วัน (นับจากกด "ทำเสร็จแล้ว") */}
-                            {(() => {
-                              const days = waitingDays(task);
-                              const since = new Date(waitingSince(task)).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
-                              return days >= WAIT_ALERT_DAYS ? (
-                                <span className="inline-block border-2 border-black bg-gray-200 font-black text-[11px] px-2 py-0.5 rounded shrink-0">
-                                  ! ตามงาน: รอ {days} วัน (ทำเสร็จ {since})
-                                </span>
-                              ) : (
-                                <span className="text-xs font-medium text-gray-600 shrink-0">
-                                  ทำเสร็จ {since} · รอ {days} วัน
-                                </span>
-                              );
-                            })()}
                           </div>
                         </td>
                       </tr>

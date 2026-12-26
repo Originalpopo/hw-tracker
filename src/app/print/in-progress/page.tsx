@@ -5,12 +5,13 @@ import { getChildTasks, ChildTask, getGlobalSettings, getTeacherColumns } from '
 import Link from 'next/link';
 import NameLoading from '@/components/NameLoading';
 import { isHomeworkDemoUrl, getHomeworkDemo } from '@/lib/homeworkDemo';
-import { WAIT_ALERT_DAYS, isWaitingForTeacher, waitingDays, waitingSince } from '@/lib/homeworkRules';
+import { isWaitingForTeacher, isNeedsFix } from '@/lib/homeworkRules';
 import { ArrowLeft, Printer, Filter, CheckSquare, FileText, Layers } from 'lucide-react';
 import clsx from 'clsx';
 
 export default function PrintInProgressPage() {
   const [tasks, setTasks] = useState<ChildTask[]>([]);
+  const [fixIds, setFixIds] = useState<Set<string>>(new Set());
   const [studentName, setStudentName] = useState<string | null>(null);
   // true = รู้แล้วว่ามีชื่อนักเรียนหรือไม่ (ก่อนหน้านั้นแสดง "กำลังโหลด" ไม่ใช่หน้าตั้งค่า)
   const [nameReady, setNameReady] = useState(false);
@@ -49,6 +50,8 @@ export default function PrintInProgressPage() {
       const uncheckedColIds = new Set(cols.filter(c => !c.is_checked).map(c => c.id));
       const filteredTasks = allTasks.filter(t => !!t.teacher_column_id && uncheckedColIds.has(t.teacher_column_id) && !isWaitingForTeacher(t));
       setTasks(filteredTasks);
+      const colById = new Map(cols.map(c => [c.id, c]));
+      setFixIds(new Set(filteredTasks.filter(t => isNeedsFix(colById.get(t.teacher_column_id!), t)).map(t => t.id!)));
     } catch (error) {
       console.error('Error loading data:', error);
     } finally {
@@ -196,9 +199,9 @@ export default function PrintInProgressPage() {
 
                       {/* Task Content */}
                       <td className="py-2 px-3 align-middle leading-snug w-full">
-                        <div className="flex items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                           {/* Left: Task Name + [งานในคาบ] / [การบ้าน] */}
-                          <div className="font-semibold text-gray-950 text-sm flex-1">
+                          <div className="font-semibold text-gray-950 text-sm flex-1 min-w-[55%]">
                             <span>{task.task_name}</span>
 
                             {/* Tags: งานในคาบ before การบ้าน */}
@@ -209,6 +212,12 @@ export default function PrintInProgressPage() {
                             ))}
 
                           </div>
+
+                          {fixIds.has(task.id!) && (
+                            <span className="inline-block border-2 border-black bg-gray-200 font-black text-[11px] px-2 py-0.5 rounded shrink-0">
+                              ! ต้องแก้ไข
+                            </span>
+                          )}
 
                           {/* Right: Due date if present */}
                           {task.due_date && (

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, Suspense } from 'react';
-import { Plus, BookOpen, Clock, CheckCircle, Send, AlertCircle, Sparkles, Edit2, X, Save, Trash2, Filter, RefreshCcw, StickyNote, RotateCcw, CheckCircle2, GraduationCap, Home, CheckSquare, FileText, AlertTriangle, History } from 'lucide-react';
+import { Plus, BookOpen, Clock, CheckCircle, Send, AlertCircle, Sparkles, Edit2, X, Save, Trash2, Filter, RefreshCcw, StickyNote, RotateCcw, CheckCircle2, GraduationCap, Home, CheckSquare, FileText, History, Wrench } from 'lucide-react';
 import { ChildTask, TaskStatus, TeacherColumn, getChildTasks, updateChildTask, getTeacherColumns, getGlobalSettings } from '@/lib/db';
 import { clsx } from 'clsx';
 import Link from 'next/link';
@@ -10,7 +10,7 @@ import MyTasksView from '@/components/MyTasksView';
 import { useSearchParams } from 'next/navigation';
 import confetti from 'canvas-confetti';
 import { isHomeworkDemo, getHomeworkDemo } from '@/lib/homeworkDemo';
-import { WAIT_ALERT_DAYS, isWaitingForTeacher, isWaitTooLong, waitingDays, waitingSince } from '@/lib/homeworkRules';
+import { isNeedsFix, isWaitingForTeacher, waitingSince } from '@/lib/homeworkRules';
 import { daysUntilDue, thaiShortDate, dueBadge, DueTone } from '@/lib/dueDate';
 
 // Fallback teacher subjects (aligned with official teacher columns)
@@ -321,10 +321,9 @@ function HomeworkDashboard() {
     return tasks.filter(t => !!t.teacher_column_id && uncheckedColIds.has(t.teacher_column_id)).length;
   }, [tasks, uncheckedColIds]);
 
-  // งานที่ทำเสร็จแล้วรอครูติ๊กเกิน WAIT_ALERT_DAYS วัน
-  const countWaitTooLong = useMemo(() => {
-    return tasks.filter(t => !!t.teacher_column_id && uncheckedColIds.has(t.teacher_column_id) && isWaitTooLong(t)).length;
-  }, [tasks, uncheckedColIds]);
+  // งานที่ครูติ๊กสีส้ม (หรือครูให้แก้ไข) และยังไม่ได้กด "แก้ไขเสร็จแล้ว"
+  const colById = useMemo(() => new Map(teacherCols.map(c => [c.id, c])), [teacherCols]);
+  const needsFix = (t: ChildTask) => isNeedsFix(colById.get(t.teacher_column_id || ''), t);
 
   useEffect(() => {
     if (loading || !focusColId) return;
@@ -368,18 +367,9 @@ function HomeworkDashboard() {
     });
   }, [tasks, filterSubject, teacherCols, uncheckedColIds]);
 
-  // ตัวเลขสรุปด้านบน: เลยกำหนด / ส่งวันนี้-พรุ่งนี้ (เฉพาะงานที่ยังไม่ทำ) / รอครูติ๊ก
-  const summary = useMemo(() => {
-    let overdue = 0, soon = 0, waiting = 0;
-    for (const t of filteredTasks) {
-      if (isWaitingForTeacher(t)) { waiting++; continue; }
-      const days = daysUntilDue(t.due_date);
-      if (days === null) continue;
-      if (days < 0) overdue++;
-      else if (days <= 1) soon++;
-    }
-    return { overdue, soon, waiting };
-  }, [filteredTasks]);
+  // ตัวเลขสรุปด้านบน: ยังไม่ทำ / ต้องแก้ไข / รออัปเดต (ไม่นับซ้ำกัน ตรงกับหน้างานทั้งหมด)
+  const summary = { todo: 0, fix: 0, waiting: 0 };
+  filteredTasks.forEach(t => { summary[isWaitingForTeacher(t) ? 'waiting' : needsFix(t) ? 'fix' : 'todo']++; });
 
   if (!studentName && !nameReady) return <NameLoading />;
   if (!studentName) {
@@ -412,7 +402,7 @@ function HomeworkDashboard() {
           </h1>
           <p className="hidden sm:block text-gray-500 mt-1 text-sm sm:text-base">{view === 'mine'
             ? 'บันทึกงานรายวันของแต่ละวิชาเอง แยกจากชีตครู ทำเสร็จแล้วกด "ทำเสร็จแล้ว" ถ้าครูให้แก้ไขกด "ครูให้แก้ไข" งานจะกลับมาช่องยังไม่ทำ'
-            : <>งานที่ครูยังไม่ได้ติ๊กในชีตของ {studentName} ทำเสร็จแล้วกด &quot;ทำเสร็จแล้ว&quot; งานจะไปรออัปเดต ถ้าเกิน {WAIT_ALERT_DAYS} วันครูยังไม่ติ๊กจะขึ้นเตือน</>}</p>
+            : 'งานที่ครูยังไม่ได้ติ๊ก'}</p>
         </div>
 
         {view === 'teacher' && <button
@@ -448,24 +438,18 @@ function HomeworkDashboard() {
           {/* ตัวเลขสรุป 3 ช่อง (นับตามวิชาที่เลือกอยู่) */}
           <div className="grid grid-cols-3 gap-2 w-full @4xl:w-[360px]">
             <div className="bg-rose-50 rounded-xl px-2 py-2.5 text-center">
-              <div className="text-2xl font-extrabold text-rose-700 leading-tight">{summary.overdue}</div>
-              <div className="text-[11px] sm:text-xs font-semibold text-rose-800">เลยกำหนด</div>
+              <div className="text-2xl font-extrabold text-rose-700 leading-tight">{summary.todo}</div>
+              <div className="text-[11px] sm:text-xs font-semibold text-rose-800">ยังไม่ทำ</div>
             </div>
-            <div className="bg-amber-50 rounded-xl px-2 py-2.5 text-center">
-              <div className="text-2xl font-extrabold text-amber-700 leading-tight">{summary.soon}</div>
-              <div className="text-[11px] sm:text-xs font-semibold text-amber-800">ส่งวันนี้/พรุ่งนี้</div>
+            <div className="bg-orange-50 rounded-xl px-2 py-2.5 text-center">
+              <div className="text-2xl font-extrabold text-orange-700 leading-tight">{summary.fix}</div>
+              <div className="text-[11px] sm:text-xs font-semibold text-orange-800">ต้องแก้ไข</div>
             </div>
             <div className="bg-[#eef3fc] rounded-xl px-2 py-2.5 text-center">
               <div className="text-2xl font-extrabold text-[#486cb8] leading-tight">{summary.waiting}</div>
               <div className="text-[11px] sm:text-xs font-semibold text-[#3b5a9e]">รออัปเดต</div>
             </div>
           </div>
-          {countWaitTooLong > 0 && (
-            <span className="px-3 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 bg-rose-50 text-rose-700 border border-rose-200 w-full @4xl:w-[360px] justify-center">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              รออัปเดตเกิน {WAIT_ALERT_DAYS} วัน: {countWaitTooLong}
-            </span>
-          )}
         </div>
 
         {/* Subject Filter Dropdown */}
@@ -515,11 +499,11 @@ function HomeworkDashboard() {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* 1. ยังไม่ทำ (รวมงานที่ครูให้แก้ไข) */}
+          {/* 1. ยังไม่ทำ (งานที่ต้องแก้ไขอยู่บนสุด) */}
           <TaskColumn
-            title="ยังไม่ทำ"
+            title={summary.fix > 0 ? 'ยังไม่ทำ / ต้องแก้ไข' : 'ยังไม่ทำ'}
             icon={<BookOpen className="w-5 h-5 text-[#57627a]" />}
-            tasks={filteredTasks.filter(t => !isWaitingForTeacher(t))}
+            tasks={filteredTasks.filter(t => !isWaitingForTeacher(t)).sort((a, b) => Number(needsFix(b)) - Number(needsFix(a)))}
             bgColor="bg-[#f8fafc]"
             borderColor="border-[#e2e8f0]"
             headerColor="bg-[#eff2f7]"
@@ -529,22 +513,23 @@ function HomeworkDashboard() {
                 key={task.id}
                 task={task}
                 highlighted={task.teacher_column_id === focusColId}
+                needsFix={needsFix(task)}
                 onUpdate={handleUpdateStatus}
                 onUpdateTask={handleUpdateTask}
-                badge={(() => { const d = daysUntilDue(task.due_date); return d === null ? undefined : dueBadge(d); })()}
+                badge={(() => { const d = daysUntilDue(task.due_date); return d === null ? null : dueBadge(d); })()}
               >
                 <div className="flex gap-2 mt-3">
                   <button
                     onClick={() => handleUpdateStatus(task.id!, 'Submitted')}
                     className={clsx(
                       "flex-1 h-12 px-4 rounded-xl text-base font-bold active:scale-95 transition-all flex items-center justify-center gap-2 shadow-xs cursor-pointer",
-                      task.status === 'Rework'
-                        ? "bg-rose-600 hover:bg-rose-700 text-white"
+                      needsFix(task)
+                        ? "bg-orange-600 hover:bg-orange-700 text-white"
                         : "bg-emerald-600 hover:bg-emerald-700 text-white"
                     )}
                   >
                     <CheckCircle className="w-5 h-5" />
-                    {task.status === 'Rework' ? 'แก้ไขเสร็จแล้ว' : 'ทำเสร็จแล้ว'}
+                    {needsFix(task) ? 'แก้ไขเสร็จแล้ว' : 'ทำเสร็จแล้ว'}
                   </button>
                 </div>
               </TaskCard>
@@ -561,8 +546,6 @@ function HomeworkDashboard() {
             headerColor="bg-[#eef3fc]"
           >
             {(task: ChildTask) => {
-              const days = waitingDays(task);
-              const tooLong = days >= WAIT_ALERT_DAYS;
               return (
                 <TaskCard
                   key={task.id}
@@ -571,36 +554,15 @@ function HomeworkDashboard() {
                   onUpdate={handleUpdateStatus}
                   onUpdateTask={handleUpdateTask}
                   onUndo={(t: any) => handleUpdateStatus(t.id, 'Todo')}
-                  badge={{ label: days === 0 ? 'รอวันนี้' : `รอ ${days} วัน`, tone: tooLong ? 'overdue' : 'later' }}
                 >
                   {/* สูง h-12 เท่าปุ่ม "ทำเสร็จแล้ว" ของการ์ดฝั่งยังไม่ทำ - การ์ดสองคอลัมน์จะได้สูงเท่ากัน */}
-                  <div className="mt-3">
-                    <div className={clsx(
-                      "h-12 flex items-center justify-between gap-2 px-2.5 rounded-xl border",
-                      tooLong ? "bg-rose-50 border-rose-200" : "bg-amber-50 border-amber-200"
-                    )}>
-                      <span className={clsx("text-xs font-bold flex items-center gap-1.5 min-w-0", tooLong ? "text-rose-800" : "text-amber-800")}>
-                        {tooLong
-                          ? <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                          : <Clock className="w-4 h-4 text-amber-600 shrink-0" />}
-                        {tooLong ? (
-                          <span className="min-w-0 leading-tight" title="ตามงานกับครู อาจยังไม่ได้ส่ง หรือต้องแก้ไข">
-                            <span className="block truncate">รออัปเดตมา {days} วันแล้ว</span>
-                            <span className="block truncate font-medium text-[11px] text-rose-700">ตามงานกับครู อาจยังไม่ได้ส่ง หรือต้องแก้ไข</span>
-                          </span>
-                        ) : (
-                          <span className="truncate">รออัปเดต · ทำเสร็จ{days === 0 ? 'วันนี้' : ` ${days} วันที่แล้ว`}</span>
-                        )}
-                      </span>
-                      <button
-                        onClick={() => handleUpdateStatus(task.id!, 'Rework')}
-                        className="text-xs text-rose-600 hover:text-rose-700 bg-white hover:bg-rose-50 border border-rose-200 px-3 h-9 rounded-lg font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap transition-all active:scale-95 shadow-2xs shrink-0"
-                        title="ครูให้กลับมาแก้ไขใหม่ ดีดกลับไปช่องยังไม่ทำ"
-                      >
-                        <RotateCcw className="w-3 h-3 text-rose-500" /> ครูให้แก้ไข
-                      </button>
-                    </div>
-                  </div>
+                  <button
+                    onClick={() => handleUpdateStatus(task.id!, 'Rework')}
+                    className="mt-3 w-full h-12 px-4 rounded-xl text-sm font-bold text-gray-600 bg-white hover:bg-orange-50 hover:text-orange-700 border border-[#e2e8f0] hover:border-orange-300 flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95"
+                    title="ครูให้กลับมาแก้ไขใหม่ ดีดกลับไปช่องยังไม่ทำ"
+                  >
+                    <RotateCcw className="w-4 h-4" /> ครูให้แก้ไข
+                  </button>
                 </TaskCard>
               );
             }}
@@ -648,12 +610,11 @@ function TaskColumn({ title, icon, tasks, children, bgColor, borderColor, header
 }
 
 const BADGE_TONE: Record<DueTone, string> = {
-  overdue: 'bg-rose-600 text-white',
   soon: 'bg-amber-100 text-amber-800',
   later: 'bg-gray-100 text-gray-600',
 };
 
-function TaskCard({ task, children, onUpdateTask, onUndo, highlighted, badge }: any) {
+function TaskCard({ task, children, onUpdateTask, onUndo, highlighted, badge, needsFix }: any) {
   const [isEditing, setIsEditing] = useState(false);
   const [editAssignedDate, setEditAssignedDate] = useState(task.assigned_date || task.date || '');
   const [editDueDate, setEditDueDate] = useState(task.due_date || '');
@@ -686,18 +647,19 @@ function TaskCard({ task, children, onUpdateTask, onUndo, highlighted, badge }: 
     <div
       id={task.teacher_column_id ? `task-${task.teacher_column_id}` : undefined}
       className={clsx(
-        "bg-white p-4 rounded-2xl shadow-xs border hover:shadow-md hover:-translate-y-0.5 transition-all duration-300 relative overflow-hidden group scroll-mt-24",
+        "p-4 rounded-2xl shadow-xs border hover:shadow-md hover:-translate-y-0.5 transition-all duration-300 relative overflow-hidden group scroll-mt-24",
+        needsFix ? "bg-orange-50" : "bg-white",
         highlighted ? "border-[#597ecf] ring-4 ring-[#597ecf]/30"
-          : badge?.tone === 'overdue' ? "border-rose-200"
+          : needsFix ? "border-orange-400"
           : badge?.tone === 'soon' ? "border-amber-200"
           : "border-[#e2e8f0]"
       )}
     >
       <div className="flex justify-between items-center min-h-8 mb-2.5 gap-1">
         <div className="flex items-center gap-1.5 flex-wrap">
-          {task.status === 'Rework' && (
-            <span className="text-[10px] font-extrabold text-white bg-rose-600 px-2 py-0.5 rounded-md flex items-center gap-1">
-              <AlertTriangle className="w-3 h-3" /> ต้องแก้!
+          {needsFix && (
+            <span className="text-xs font-extrabold text-white bg-orange-500 px-2 py-0.5 rounded-md flex items-center gap-1">
+              <Wrench className="w-3 h-3" /> ต้องแก้ไข
             </span>
           )}
           <span className="text-xs font-bold text-[#597ecf] bg-[#eef3fc] px-2.5 py-0.5 rounded-lg border border-[#597ecf]/20">
@@ -730,7 +692,7 @@ function TaskCard({ task, children, onUpdateTask, onUndo, highlighted, badge }: 
           </span>
         )}
         {!isEditing && (
-          <div className="flex items-center gap-1 opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 transition-opacity bg-white pl-1">
+          <div className="flex items-center gap-1 opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 transition-opacity pl-1">
             {onUndo && (
               <button
                 onClick={() => onUndo(task)}

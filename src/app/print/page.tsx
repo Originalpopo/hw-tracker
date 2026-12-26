@@ -99,7 +99,7 @@ export default function PrintHubPage() {
               งานรออัปเดต
             </h2>
             <p className="text-emerald-100 text-xs sm:text-sm leading-relaxed mb-6 flex-grow">
-              พิมพ์รายการงานที่ทำเสร็จแล้วแต่ครูยังไม่ติ๊ก พร้อมจำนวนวันที่รอ ให้ลูกพกไปตามงานกับครู งานที่รอเกิน 7 วันจะมีป้ายเตือน
+              งานที่ทำเสร็จแล้ว แต่ครูยังไม่ติ๊ก
             </p>
 
             <div className="inline-flex items-center justify-center text-xs font-bold bg-white text-emerald-700 px-4 py-2.5 rounded-xl shadow-sm group-hover:bg-emerald-50 transition-all mt-auto w-max active:scale-95">
